@@ -1,0 +1,172 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id    String   @id @default(uuid())
+  email String   @unique
+  name  String
+  role  UserRole
+
+  inventories Inventory[]
+
+  createdAt DateTime @default(now())
+}
+
+model Supplier {
+  id      String  @id @default(uuid())
+  name    String
+  code    String? @unique
+  contact String?
+  email   String?
+  phone   String?
+  address String?
+
+  assets Asset[]
+
+  createdAt DateTime @default(now())
+}
+
+model Site {
+  id       String   @id @default(uuid())
+  name     String
+  code     String   @unique
+  parentId String?
+  parent   Site?    @relation("SiteHierarchy", fields: [parentId], references: [id])
+  children Site[]   @relation("SiteHierarchy")
+  readers  Reader[]
+
+  assignments      Assignment[]
+  detections       AssetsDetection[]
+  inventoryReaders InventoryReaderSite[]
+
+  createdAt DateTime @default(now())
+}
+
+model AssetFamily {
+  id       String        @id @default(uuid())
+  code     String        @unique
+  name     String
+  parentId String?
+  parent   AssetFamily?  @relation("FamilyHierarchy", fields: [parentId], references: [id])
+  children AssetFamily[] @relation("FamilyHierarchy")
+
+  assets Asset[]
+}
+
+model Asset {
+  id              String    @id @default(uuid())
+  code            String    @unique
+  name            String?
+  acquisitionDate DateTime?
+
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+
+  familyId String
+  family   AssetFamily @relation(fields: [familyId], references: [id])
+
+  assignments Assignment[]
+  detections  AssetsDetection[]
+
+  createdAt DateTime @default(now())
+}
+
+model Inventory {
+  id             String        @id @default(uuid())
+  code           String        @unique
+  type           InventoryType
+  startDate      DateTime
+  plannedEndDate DateTime?
+  actualEndDate  DateTime?
+
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id])
+
+  detections  AssetsDetection[]
+  readerSites InventoryReaderSite[]
+
+  createdAt DateTime @default(now())
+}
+
+model Reader {
+  id         String @id @default(uuid())
+  code       String @unique
+  name       String
+  locationId String
+
+  detections     AssetsDetection[]
+  inventorySites InventoryReaderSite[]
+  location       Site                  @relation(fields: [locationId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+model AssetsDetection {
+  id          String  @id @default(uuid())
+  inventoryId String
+  assetId     String
+  siteId      String
+  readerId    String?
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id])
+  asset     Asset     @relation(fields: [assetId], references: [id])
+  site      Site      @relation(fields: [siteId], references: [id])
+  reader    Reader?   @relation(fields: [readerId], references: [id])
+
+  detectedAt DateTime @default(now())
+
+  @@index([assetId, detectedAt])
+  @@index([siteId, detectedAt])
+}
+
+model Assignment {
+  id      String @id @default(uuid())
+  assetId String
+  siteId  String
+
+  startDate DateTime
+  endDate   DateTime?
+
+  asset Asset @relation(fields: [assetId], references: [id])
+  site  Site  @relation(fields: [siteId], references: [id])
+
+  @@index([assetId, startDate])
+}
+
+model InventoryReaderSite {
+  id String @id @default(uuid())
+
+  inventoryId String
+  readerId    String
+  siteId      String
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id])
+  reader    Reader    @relation(fields: [readerId], references: [id])
+  site      Site      @relation(fields: [siteId], references: [id])
+
+  @@unique([inventoryId, readerId, siteId])
+}
+
+enum InventoryType {
+  GLOBAL
+  BY_SITE
+  BY_FAMILY
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  INVENTORIST
+}
