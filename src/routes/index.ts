@@ -10,6 +10,7 @@ import readerRoutes from "./reader.routes.js";
 import siteRoutes from "./site.routes.js";
 import supplierRoutes from "./supplier.routes.js";
 import userRoutes from "./user.routes.js";
+import mobileRoutes from "./mobile.routes.js";
 
 const router = express.Router();
 
@@ -24,5 +25,7 @@ router.use("/readers", readerRoutes);
 router.use("/sites", siteRoutes);
 router.use("/suppliers", supplierRoutes);
 router.use("/users", userRoutes);
+
+router.use("/mobile", mobileRoutes);
 
 export default router;

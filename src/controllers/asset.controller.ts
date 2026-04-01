@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import * as service from "../services/asset.service.js";
+import { parseDateOnly } from "../lib/utils.js";
 
 export async function createAsset(
   req: Request,
@@ -12,8 +13,9 @@ export async function createAsset(
       name: req.body.name ?? null,
       familyId: req.body.familyId,
       acquisitionDate: req.body.acquisitionDate
-        ? new Date(req.body.acquisitionDate)
+        ? parseDateOnly(req.body.acquisitionDate)
         : null,
+
       supplierId: req.body.supplierId ?? null,
     });
 
@@ -52,6 +54,109 @@ export async function getAssetById(
     }
     const asset = await service.getAssetWithAssignments(req.params.id);
     res.json(asset);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateAsset(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.params.id) {
+      res.status(400).json({ error: "Asset ID is required" });
+      return;
+    }
+
+    const asset = await service.updateAsset(req.params.id, {
+      code: req.body.code,
+      name: req.body.name ?? null,
+      familyId: req.body.familyId,
+      acquisitionDate: req.body.acquisitionDate
+        ? parseDateOnly(req.body.acquisitionDate)
+        : null,
+      supplierId: req.body.supplierId ?? null,
+    });
+
+    res.json(asset);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAsset(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.params.id) {
+      res.status(400).json({ error: "Asset ID is required" });
+      return;
+    }
+
+    await service.deleteAsset(req.params.id);
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Images
+export async function listAssetImages(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.params.id) {
+      res.status(400).json({ error: "Asset ID is required" });
+      return;
+    }
+    const images = await service.listAssetImages(req.params.id);
+    res.json(images);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function uploadAssetImages(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.params.id) {
+      res.status(400).json({ error: "Asset ID is required" });
+      return;
+    }
+
+    // req.files fourni par multer
+    const files = (req.files as Express.Multer.File[]) ?? [];
+    const images = await service.addAssetImages(req.params.id, files);
+
+    res.status(201).json(images);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAssetImage(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const { id, imageId } = req.params;
+    if (!id || !imageId) {
+      res.status(400).json({ error: "Asset ID and image ID are required" });
+      return;
+    }
+
+    await service.deleteAssetImage(id, imageId);
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

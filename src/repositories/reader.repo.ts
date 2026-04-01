@@ -14,6 +14,15 @@ export function findById(prisma: PrismaClient, id: string) {
   });
 }
 
+export function findByIds(prisma: PrismaClient, ids: string[]) {
+  return prisma.reader.findMany({
+    where: { id: { in: ids } },
+    include: {
+      location: true,
+    },
+  });
+}
+
 export function findByCode(prisma: PrismaClient, code: string) {
   return prisma.reader.findUnique({ where: { code } });
 }

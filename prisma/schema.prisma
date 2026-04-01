@@ -21,7 +21,10 @@ model User {
 
   inventories Inventory[]
 
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model Supplier {
@@ -35,7 +38,10 @@ model Supplier {
 
   assets Asset[]
 
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model Site {
@@ -51,7 +57,13 @@ model Site {
   detections       AssetsDetection[]
   inventoryReaders InventoryReaderSite[]
 
-  createdAt DateTime @default(now())
+  // NOUVEAU: Relation vers le geofence
+  geofence SiteGeofence?
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model AssetFamily {
@@ -62,7 +74,13 @@ model AssetFamily {
   parent   AssetFamily?  @relation("FamilyHierarchy", fields: [parentId], references: [id])
   children AssetFamily[] @relation("FamilyHierarchy")
 
-  assets Asset[]
+  assets      Asset[]
+  // NOUVEAU: Inventaires qui ciblent cette famille
+  inventories InventoryFamily[]
+
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model Asset {
@@ -80,7 +98,12 @@ model Asset {
   assignments Assignment[]
   detections  AssetsDetection[]
 
-  createdAt DateTime @default(now())
+  images AssetImage[]
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model Inventory {
@@ -97,7 +120,32 @@ model Inventory {
   detections  AssetsDetection[]
   readerSites InventoryReaderSite[]
 
-  createdAt DateTime @default(now())
+  // NOUVEAU: Familles ciblées pour inventaire PARTIAL
+  // Si vide pour un PARTIAL = toutes les familles
+  families InventoryFamily[]
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  archivedAt     DateTime?
+  archivedReason String?
+
+  @@index([deletedAt])
+  @@index([archivedAt])
+  @@index([deletedAt, archivedAt, actualEndDate])
+}
+
+model InventoryFamily {
+  id          String @id @default(uuid())
+  inventoryId String
+  familyId    String
+
+  inventory Inventory   @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+  family    AssetFamily @relation(fields: [familyId], references: [id], onDelete: Cascade)
+
+  @@unique([inventoryId, familyId])
+  @@index([inventoryId])
+  @@index([familyId])
 }
 
 model Reader {
@@ -111,24 +159,47 @@ model Reader {
   location       Site                  @relation(fields: [locationId], references: [id])
 
   createdAt DateTime @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
 }
 
 model AssetsDetection {
-  id          String  @id @default(uuid())
+  id          String        @id @default(uuid())
   inventoryId String
   assetId     String
   siteId      String
   readerId    String?
+  mode        DetectionMode @default(RFID)
+  condition   Int? // 1= Good, 2 = Damaged, 3 = Lost
+
+  // NOUVEAU: Données GPS du scan
+  latitude       Float?
+  longitude      Float?
+  accuracyMeters Float? // Précision GPS rapportée par le device
+  altitude       Float? // Altitude en mètres (optionnel)
+  heading        Float? // Direction en degrés 0-360 (optionnel)
+  speed          Float? // Vitesse en m/s (optionnel)
+
+  // NOUVEAU: Résultat de validation géographique
+  geoValidationStatus GeofenceValidationStatus?
+  geoDistanceMeters   Float? // Distance calculée au centre/bord
 
   inventory Inventory @relation(fields: [inventoryId], references: [id])
   asset     Asset     @relation(fields: [assetId], references: [id])
   site      Site      @relation(fields: [siteId], references: [id])
   reader    Reader?   @relation(fields: [readerId], references: [id])
 
-  detectedAt DateTime @default(now())
+  images DetectionImage[]
 
+  detectedAt DateTime @default(now())
+  deletedAt DateTime?
+
+  @@index([deletedAt])
   @@index([assetId, detectedAt])
   @@index([siteId, detectedAt])
+  @@index([inventoryId, siteId])
+  @@index([geoValidationStatus]) // NOUVEAU: Index pour filtrer par statut
 }
 
 model Assignment {
@@ -159,14 +230,100 @@ model InventoryReaderSite {
   @@unique([inventoryId, readerId, siteId])
 }
 
+// NOUVEAU: Table pour les images de détection
+model DetectionImage {
+  id          String  @id @default(uuid())
+  detectionId String
+  path        String
+  // Métadonnées optionnelles
+  filename    String?
+  mimeType    String?
+  size        Int? // taille en bytes
+
+  detection AssetsDetection @relation(fields: [detectionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([detectionId])
+}
+
+model AssetImage {
+  id      String @id @default(uuid())
+  assetId String
+
+  path     String
+  filename String
+  mimeType String?
+  size     Int?
+
+  asset Asset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([assetId])
+}
+
+// ============================================
+// TABLE GEOFENCE PAR SITE
+// ============================================
+
+model SiteGeofence {
+  id     String @id @default(uuid())
+  siteId String @unique // Un seul geofence actif par site
+
+  // Type de zone
+  type GeofenceType
+
+  // Stockage GeoJSON (string JSON)
+  // Pour CIRCLE: {"type":"Point","coordinates":[lng,lat]}
+  // Pour POLYGON: {"type":"Polygon","coordinates":[[[lng,lat],...]]}
+  geometry String
+
+  // Rayon en mètres (uniquement pour CIRCLE, null pour POLYGON)
+  radiusMeters Float?
+
+  // Configuration de validation
+  toleranceMeters   Float   @default(10) // Tolérance en mètres
+  minAccuracyMeters Float?  @default(50) // Précision GPS minimale acceptée
+  isEnabled         Boolean @default(true) // Activation/désactivation
+
+  // Métadonnées
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+}
+
 enum InventoryType {
   GLOBAL
-  BY_SITE
-  BY_FAMILY
+  CYCLE
+  PARTIAL
 }
 
 enum UserRole {
   ADMIN
   MANAGER
   INVENTORIST
+}
+
+enum DetectionMode {
+  RFID
+  BARCODE
+}
+
+// ============================================
+// ENUMS POUR LE GÉOFENCING
+// ============================================
+
+enum GeofenceType {
+  CIRCLE // Point + Rayon
+  POLYGON // Polygon GeoJSON
+}
+
+enum GeofenceValidationStatus {
+  INSIDE // Scan dans la zone
+  OUTSIDE // Scan hors zone
+  BORDERLINE // Dans la zone de tolérance
+  UNKNOWN // Pas de zone configurée ou données insuffisantes
 }

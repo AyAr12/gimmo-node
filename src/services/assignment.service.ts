@@ -17,6 +17,10 @@ export async function createAssignment(input: {
     const site = await siteRepo.findById(tx, input.siteId);
     if (!site) throw new DomainError("SITE_NOT_FOUND");
 
+    // NOUVEAU: Vérifier que le site n'a pas d'enfants (site feuille uniquement)
+    const siteHasChildren = await siteRepo.hasChildren(tx, input.siteId);
+    logic.validateSiteIsLeaf(siteHasChildren);
+
     const active = await repo.findActiveByAsset(tx, input.assetId);
 
     // If there's an active assignment, end it the day before the new assignment starts
@@ -24,7 +28,6 @@ export async function createAssignment(input: {
       if (active.startDate >= input.startDate) {
         throw new DomainError("INVALID_ASSIGNMENT_DATE");
       }
-
       await repo.endAssignment(tx, active.id, input.startDate);
     }
 

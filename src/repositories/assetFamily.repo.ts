@@ -43,3 +43,22 @@ export async function findParentId(
 
   return family?.parentId ?? null;
 }
+
+export function update(
+  prisma: any,
+  id: string,
+  data: { code?: string; name?: string; parentId?: string | null }
+) {
+  return prisma.assetFamily.update({
+    where: { id },
+    data,
+  });
+}
+
+export async function existsById(prisma: any, id: string): Promise<boolean> {
+  const r = await prisma.assetFamily.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+  return !!r;
+}
