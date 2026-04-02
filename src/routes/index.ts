@@ -11,11 +11,13 @@ import siteRoutes from "./site.routes.js";
 import supplierRoutes from "./supplier.routes.js";
 import userRoutes from "./user.routes.js";
 import mobileRoutes from "./mobile.routes.js";
+import receptionRoutes from "./reception.routes.js";
 
 const router = express.Router();
 
 // Mount all resource-specific routers
 router.use("/assets", assetRoutes);
+router.use("/receptions", receptionRoutes);
 router.use("/asset-families", assetFamilyRoutes);
 router.use("/assets-detection", assetsDetectionRoutes);
 router.use("/assignments", assignmentRoutes);

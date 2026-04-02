@@ -20,6 +20,7 @@ model User {
   role  UserRole
 
   inventories Inventory[]
+  receptions  Reception[]
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
@@ -37,6 +38,7 @@ model Supplier {
   address String?
 
   assets Asset[]
+  receptions Reception[]
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
@@ -57,8 +59,11 @@ model Site {
   detections       AssetsDetection[]
   inventoryReaders InventoryReaderSite[]
 
-  // NOUVEAU: Relation vers le geofence
+  // Relation vers le geofence
   geofence SiteGeofence?
+
+  // Allocations de réception vers ce site
+  receptionAllocations ReceptionLineAllocation[]
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
@@ -77,6 +82,7 @@ model AssetFamily {
   assets      Asset[]
   // NOUVEAU: Inventaires qui ciblent cette famille
   inventories InventoryFamily[]
+  receptionLines ReceptionLine[]
 
   deletedAt DateTime?
 
@@ -87,23 +93,108 @@ model Asset {
   id              String    @id @default(uuid())
   code            String    @unique
   name            String?
-  acquisitionDate DateTime?
+  status AssetStatus @default(GOOD)
 
-  supplierId String?
-  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+  // invoiceNumber denormalisé depuis Reception pour recherche rapide (optionnel)
+  invoiceNumber String?
+
+  // Lien vers la ligne de réception qui a généré cet asset (null si créé manuellement)
+  receptionLineId String?
+  receptionLine   ReceptionLine? @relation(fields: [receptionLineId], references: [id])
 
   familyId String
   family   AssetFamily @relation(fields: [familyId], references: [id])
 
+  // On garde supplierId pour rétro-compat (nullable, plus rempli par les nouvelles réceptions)
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+
+  // Idem pour acquisitionDate
+  acquisitionDate DateTime?
+
   assignments Assignment[]
   detections  AssetsDetection[]
-
   images AssetImage[]
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
 
   @@index([deletedAt])
+  @@index([receptionLineId])
+  @@index([status])
+}
+
+// ============================================
+// RECEPTION (workflow de réception d'assets)
+// ============================================
+
+model Reception {
+  id   String          @id @default(uuid())
+  code String          @unique // auto-generated: RCP-2026-001
+  status ReceptionStatus @default(DRAFT)
+
+  // Fournisseur
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id])
+
+  // Dates
+  acquisitionDate DateTime
+
+  // Références documentaires
+  invoiceRef    String?
+  deliveryNoteRef String?
+  note          String?
+
+  // Qui a créé la réception
+  createdById String
+  createdBy   User @relation(fields: [createdById], references: [id])
+
+  lines ReceptionLine[]
+
+  createdAt   DateTime  @default(now())
+  generatedAt DateTime? // quand on passe DRAFT → COMPLETED
+  deletedAt   DateTime?
+
+  @@index([deletedAt])
+  @@index([status])
+  @@index([supplierId])
+}
+
+model ReceptionLine {
+  id          String @id @default(uuid())
+  receptionId String
+
+  familyId    String
+  designation String  // description libre (ex: "Dell Latitude 5540 i7 16Go")
+  quantity    Int
+  mode        ReceptionLineMode // SERIE ou UNIT
+
+  // En mode UNIT: les codes individuels fournis par le user
+  // Stocké en JSON: ["ZBR-001","ZBR-002","ZBR-003"]
+  unitCodes String? // JSON array, null si mode SERIE
+
+  // Préfixe pour la génération auto en mode SERIE (ex: "LAPTOP" → LAPTOP-001)
+  codePrefix String?
+
+  reception   Reception @relation(fields: [receptionId], references: [id], onDelete: Cascade)
+  family      AssetFamily @relation(fields: [familyId], references: [id])
+  allocations ReceptionLineAllocation[]
+  assets      Asset[] // les assets générés depuis cette ligne
+
+  @@index([receptionId])
+}
+
+model ReceptionLineAllocation {
+  id              String @id @default(uuid())
+  receptionLineId String
+  siteId          String
+  quantity        Int
+
+  receptionLine ReceptionLine @relation(fields: [receptionLineId], references: [id], onDelete: Cascade)
+  site          Site          @relation(fields: [siteId], references: [id])
+
+  @@unique([receptionLineId, siteId])
+  @@index([receptionLineId])
 }
 
 model Inventory {
@@ -293,6 +384,23 @@ model SiteGeofence {
 
   // Relations
   site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+}
+
+enum AssetStatus {
+  GOOD
+  AVERAGE
+  IN_REPAIR
+  DECOMMISSIONED
+}
+
+enum ReceptionStatus {
+  DRAFT
+  COMPLETED
+}
+
+enum ReceptionLineMode {
+  SERIE
+  UNIT
 }
 
 enum InventoryType {

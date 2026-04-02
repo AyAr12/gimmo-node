@@ -9,31 +9,48 @@ function toDateOnlyString(d: Date | null) {
   return d ? d.toISOString().split("T")[0] : null;
 }
 
+const VALID_STATUSES = new Set([
+  "GOOD",
+  "AVERAGE",
+  "IN_REPAIR",
+  "DECOMMISSIONED",
+]);
+
 export async function createAsset(input: {
   code: string;
   name: string | null;
   familyId: string;
   acquisitionDate: Date | null;
   supplierId: string | null;
+  status?: string;
 }) {
   if (!input.code || !input.familyId) {
     throw new DomainError("INVALID_ASSET_DATA");
   }
 
+  if (input.status && !VALID_STATUSES.has(input.status.toUpperCase())) {
+    throw new DomainError("INVALID_ASSET_STATUS");
+  }
+
   return prisma.$transaction(async (tx) => {
-    const existing = await repo.findByCode(tx, input.code);
+    const existing = await repo.findByCode(tx as any, input.code);
     if (existing) {
       throw new DomainError("ASSET_CODE_ALREADY_EXISTS");
     }
 
-    const family = await familyRepo.findById(tx, input.familyId);
+    const family = await familyRepo.findById(tx as any, input.familyId);
     if (!family) {
       throw new DomainError("ASSET_FAMILY_NOT_FOUND");
     }
 
     console.log({ input });
 
-    return repo.create(tx, input);
+    return repo.create(tx as any, {
+      code: input.code,
+      name: input.name,
+      familyId: input.familyId,
+      status: input.status?.toUpperCase() ?? "GOOD",
+    });
   });
 }
 
@@ -43,7 +60,7 @@ export async function listAssets({ page = 1, perPage = 10 } = {}) {
 
   const [assets, total] = await Promise.all([
     repo.findAll(prisma, { skip, take }),
-    prisma.asset.count(),
+    prisma.asset.count({ where: { deletedAt: null } }),
   ]);
 
   return {
@@ -51,19 +68,11 @@ export async function listAssets({ page = 1, perPage = 10 } = {}) {
       id: asset.id,
       code: asset.code,
       name: asset.name,
-      acquisitionDate: asset.acquisitionDate
-        ? asset.acquisitionDate.toISOString().split("T")[0]
-        : null,
+      status: asset.status,
       supplier: asset.supplier
-        ? {
-            id: asset.supplier.id,
-            name: asset.supplier.name,
-          }
+        ? { id: asset.supplier.id, name: asset.supplier.name }
         : null,
-      family: {
-        id: asset.family.id,
-        name: asset.family.name,
-      },
+      family: { id: asset.family.id, name: asset.family.name },
       createdAt: asset.createdAt.toISOString(),
     })),
     total,
@@ -113,9 +122,20 @@ export async function getAssetWithAssignments(id: string) {
     id: asset.id,
     code: asset.code,
     name: asset.name,
-    acquisitionDate: asset.acquisitionDate
-      ? asset.acquisitionDate.toISOString().split("T")[0]
+    status: asset.status,
+    invoiceNumber: asset.invoiceNumber,
+    reception: asset.receptionLine
+      ? {
+          id: asset.receptionLine.reception.id,
+          code: asset.receptionLine.reception.code,
+          acquisitionDate: toDateOnlyString(
+            asset.receptionLine.reception.acquisitionDate
+          ),
+          invoiceRef: asset.receptionLine.reception.invoiceRef,
+          supplier: asset.receptionLine.reception.supplier,
+        }
       : null,
+    acquisitionDate: toDateOnlyString(asset.acquisitionDate),
     supplier: asset.supplier
       ? {
           id: asset.supplier.id,
@@ -145,41 +165,52 @@ export async function updateAsset(
     familyId: string;
     acquisitionDate: Date | null;
     supplierId: string | null;
+    status?: string;
   }
 ) {
   if (!id || !input.code || !input.familyId) {
     throw new DomainError("INVALID_ASSET_DATA");
   }
 
+  if (input.status && !VALID_STATUSES.has(input.status.toUpperCase())) {
+    throw new DomainError("INVALID_ASSET_STATUS");
+  }
+
   return prisma.$transaction(async (tx) => {
-    const existing = await repo.findById(tx, id);
+    const existing = await repo.findById(tx as any, id);
     if (!existing) throw new DomainError("ASSET_NOT_FOUND", 404);
 
     // code unique (si modifié)
-    if (existing.code !== input.code) {
-      const byCode = await repo.findByCode(tx, input.code);
+    if (input.code && existing.code !== input.code) {
+      const byCode = await repo.findByCode(tx as any, input.code);
       if (byCode) throw new DomainError("ASSET_CODE_ALREADY_EXISTS");
     }
 
-    const family = await familyRepo.findById(tx, input.familyId);
-    if (!family) throw new DomainError("ASSET_FAMILY_NOT_FOUND");
+    if (input.familyId) {
+      const family = await familyRepo.findById(tx, input.familyId);
+      if (!family) throw new DomainError("ASSET_FAMILY_NOT_FOUND");
+    }
 
-    const updated = await repo.updateById(tx, id, {
+    const updated = await repo.updateById(tx as any, id, {
       code: input.code,
       name: input.name,
       familyId: input.familyId,
       acquisitionDate: input.acquisitionDate,
       supplierId: input.supplierId,
+      ...(input.status !== undefined && {
+        status: input.status.toUpperCase(),
+      }),
     });
 
     // retourne format comme list/get
-    const full = await repo.findById(tx, updated.id);
+    const full = await repo.findById(tx as any, updated.id);
 
     return {
       id: full!.id,
       code: full!.code,
       name: full!.name,
       acquisitionDate: toDateOnlyString(full!.acquisitionDate),
+      status: full!.status,
       supplier: full!.supplier
         ? { id: full!.supplier.id, name: full!.supplier.name }
         : null,
@@ -189,9 +220,26 @@ export async function updateAsset(
   });
 }
 
+// ─── Update status only ─────────────────────────────────────
+
+export async function updateAssetStatus(id: string, status: string) {
+  if (!status || !VALID_STATUSES.has(status.toUpperCase())) {
+    throw new DomainError("INVALID_ASSET_STATUS");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await repo.findById(tx as any, id);
+    if (!existing) throw new DomainError("ASSET_NOT_FOUND", 404);
+
+    await repo.updateById(tx as any, id, { status: status.toUpperCase() });
+
+    return { id, status: status.toUpperCase() };
+  });
+}
+
 export async function deleteAsset(id: string) {
   return prisma.$transaction(async (tx) => {
-    const existing = await repo.findById(tx, id);
+    const existing = await repo.findById(tx as any, id);
     if (!existing) throw new DomainError("ASSET_NOT_FOUND", 404);
 
     // block if referenced (audit safety)
@@ -205,13 +253,13 @@ export async function deleteAsset(id: string) {
     if (detectionsCount > 0) throw new DomainError("ASSET_HAS_DETECTIONS", 409);
 
     // remove images from disk + db
-    const imgs = await repo.listImages(tx, id);
+    const imgs = await repo.listImages(tx as any, id);
     for (const img of imgs) {
       await safeUnlink(img.path);
     }
 
     // db cascade will delete AssetImage because onDelete: Cascade (but we already removed files)
-    await repo.deleteById(tx, id);
+    await repo.deleteById(tx as any, id);
   });
 }
 
@@ -256,7 +304,7 @@ export async function addAssetImages(
     throw new DomainError("NO_FILES_UPLOADED", 400);
 
   return prisma.$transaction(async (tx) => {
-    const asset = await repo.findById(tx, assetId);
+    const asset = await repo.findById(tx as any, assetId);
     if (!asset) throw new DomainError("ASSET_NOT_FOUND", 404);
 
     await ensureUploadDir();
@@ -289,9 +337,9 @@ export async function addAssetImages(
       });
     }
 
-    await repo.createImages(tx, assetId, prepared);
+    await repo.createImages(tx as any, assetId, prepared);
 
-    const imgs = await repo.listImages(tx, assetId);
+    const imgs = await repo.listImages(tx as any, assetId);
     return imgs.map((i) => ({
       id: i.id,
       path: i.path,
@@ -305,14 +353,14 @@ export async function addAssetImages(
 
 export async function deleteAssetImage(assetId: string, imageId: string) {
   return prisma.$transaction(async (tx) => {
-    const asset = await repo.findById(tx, assetId);
+    const asset = await repo.findById(tx as any, assetId);
     if (!asset) throw new DomainError("ASSET_NOT_FOUND", 404);
 
-    const img = await repo.findImageById(tx, imageId);
+    const img = await repo.findImageById(tx as any, imageId);
     if (!img || img.assetId !== assetId)
       throw new DomainError("ASSET_IMAGE_NOT_FOUND", 404);
 
     await safeUnlink(img.path);
-    await repo.deleteImageById(tx, imageId);
+    await repo.deleteImageById(tx as any, imageId);
   });
 }

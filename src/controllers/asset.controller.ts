@@ -17,6 +17,7 @@ export async function createAsset(
         : null,
 
       supplierId: req.body.supplierId ?? null,
+      status: req.body.status ?? undefined,
     });
 
     res.status(201).json(asset);
@@ -78,9 +79,31 @@ export async function updateAsset(
         ? parseDateOnly(req.body.acquisitionDate)
         : null,
       supplierId: req.body.supplierId ?? null,
+      status: req.body.status ?? undefined,
     });
 
     res.json(asset);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateAssetStatus(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.params.id) {
+      res.status(400).json({ error: "Asset ID is required" });
+      return;
+    }
+
+    const result = await service.updateAssetStatus(
+      req.params.id,
+      req.body.status
+    );
+    res.json(result);
   } catch (err) {
     next(err);
   }
